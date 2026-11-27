@@ -453,7 +453,17 @@ public enum GuiText implements Localization {
     PatternTargetsExtractTooltip,
     PatternTargetsMore,
     PatternTargetsHasSame,
-    PatternTargetsHasSameTooltip;
+    PatternTargetsHasSameTooltip,
+    StartWhenPlanned,
+    StartWhenPlannedTooltip,
+    PlanningEntry,
+    WaitingForCpuEntry,
+    PlanningSteps,
+    PlanningRate,
+    StepsPerSecond,
+    DispatchRate,
+    DispatchDemand,
+    OpsPerSecond;
 
     private final String root;
 

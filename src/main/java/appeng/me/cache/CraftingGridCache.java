@@ -131,6 +131,7 @@ public class CraftingGridCache
     protected final OreListMultiMap<ICraftingPatternDetails> craftableItemSubstitutes = new OreListMultiMap<>();
     protected final Map<IAEItemStack, ImmutableList<ICraftingPatternDetails>> craftableItemsLegacy = new HashMap<>();
     protected final Map<IAEStack<?>, ImmutableList<ICraftingPatternDetails>> craftableItems = new HashMap<>();
+    private final PlannedCrafts plannedCrafts = new PlannedCrafts();
     private ImmutableMap<IAEStack<?>, ImmutableList<ICraftingPatternDetails>> craftableItemsSnapshot = ImmutableMap
             .of();
     protected final Map<UUID, ICraftingPatternDetails> inputOnlyPatterns = new HashMap<>();
@@ -182,6 +183,13 @@ public class CraftingGridCache
             cpu.tryExtractItems();
             cpu.updateCraftingLogic(this.grid, this.energyGrid, this);
         }
+
+        this.plannedCrafts.tick(this);
+    }
+
+    /// The plans being calculated on this network, and those waiting to be started.
+    public PlannedCrafts getPlannedCrafts() {
+        return this.plannedCrafts;
     }
 
     public void invalidateCpuPriorityOrder() {
@@ -685,7 +693,8 @@ public class CraftingGridCache
             return new CraftingJobFast<>(world, grid, actionSrc, (IAEStack) stack, craftingMode, cb).schedule();
         }
 
-        final ICraftingJob job = new CraftingJobV2<>(world, grid, actionSrc, (IAEStack) stack, craftingMode, cb);
+        final CraftingJobV2 job = new CraftingJobV2<>(world, grid, actionSrc, (IAEStack) stack, craftingMode, cb);
+        this.plannedCrafts.track(job);
 
         return job.schedule();
     }
