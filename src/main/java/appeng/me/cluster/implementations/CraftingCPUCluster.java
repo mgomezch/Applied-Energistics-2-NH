@@ -183,6 +183,11 @@ public class CraftingCPUCluster implements IAECluster, ICraftingCPU {
     /// Operations performed, and ticks with work to dispatch, for the current job, for the crafting log.
     protected long jobOperations;
     protected long jobDispatchTicks;
+    /// For [#getDispatchRate] and [#getDispatchDemand]: the operations performed in each of the last 20 ticks, and
+    /// the ready operations held back for want of budget when they were last counted.
+    private final int[] dispatchHistory = new int[20];
+    private int dispatchCursor;
+    private long dispatchBacklog;
     protected boolean somethingChanged;
     private boolean deferMarkDirty;
     private boolean markDirtyPending;
@@ -862,6 +867,7 @@ public class CraftingCPUCluster implements IAECluster, ICraftingCPU {
             this.usedOps[1] = this.usedOps[0];
             this.usedOps[0] = started - this.remainingOperations;
             this.onOperationsUsed(this.usedOps[0]);
+            this.recordDispatch(this.usedOps[0], cc);
 
             this.knownBusyMediums.clear();
 
@@ -886,6 +892,73 @@ public class CraftingCPUCluster implements IAECluster, ICraftingCPU {
     /// Called after each tick's dispatch with the operations actually performed, which may be fewer than
     /// [#computeOperationBudget] allowed.
     protected void onOperationsUsed(final int used) {}
+
+    private void recordDispatch(final int used, final CraftingGridCache cc) {
+        this.dispatchHistory[this.dispatchCursor] = used;
+        this.dispatchCursor = (this.dispatchCursor + 1) % this.dispatchHistory.length;
+        if (this.dispatchCursor == 0) {
+            // Budget left over means everything ready was dispatched.
+            this.dispatchBacklog = this.remainingOperations > 0 ? 0 : this.countReadyOperations(cc);
+        }
+    }
+
+    /// Estimates how many operations could be dispatched right now with an unlimited budget. For each task: as many
+    /// crafts as it has left and as this CPU holds ingredients for (not counting substitutes), and then one for each
+    /// idle blocking medium, or all of them if a medium that does not block is idle.
+    private long countReadyOperations(final CraftingGridCache cc) {
+        long ready = 0;
+        for (final Entry<ICraftingPatternDetails, TaskProgress> task : this.tasks.entrySet()) {
+            long crafts = task.getValue().value;
+            if (crafts <= 0) {
+                continue;
+            }
+            final ICraftingPatternDetails details = task.getKey();
+            final List<IAEStack<?>> inputs = this.getExpandedCondensedInputs(details, cc);
+            if (inputs == null || !this.canCraft(details, inputs)) {
+                continue;
+            }
+            if (!details.canSubstitute()) {
+                for (final IAEStack input : inputs) {
+                    final IAEStack<?> held = this.inventory
+                            .extractItems(input.copy().setStackSize(Long.MAX_VALUE), Actionable.SIMULATE);
+                    final long perCraft = Math.max(1, input.getStackSize());
+                    crafts = Math.min(crafts, held == null ? 0 : held.getStackSize() / perCraft);
+                }
+            }
+            long mediums = 0;
+            for (final ICraftingMedium medium : cc.getMediums(details)) {
+                if (medium.isBusy()) {
+                    continue;
+                }
+                if (medium.getBlockingMode() != BlockingMode.BLOCKING) {
+                    mediums = crafts;
+                    break;
+                }
+                mediums++;
+            }
+            ready += Math.min(crafts, mediums);
+        }
+        return ready;
+    }
+
+    /// The operations this CPU performed over the last second, while it has a job.
+    public long getDispatchRate() {
+        if (!this.isBusy()) {
+            return 0;
+        }
+        long sum = 0;
+        for (final int used : this.dispatchHistory) {
+            sum += used;
+        }
+        return sum;
+    }
+
+    /// The operations per second this CPU would have needed over the last second to dispatch every task that was
+    /// ready without delay: [#getDispatchRate] plus the ready operations it held back for want of budget. Equal to
+    /// the dispatch rate when dispatch is not what holds the job up.
+    public long getDispatchDemand() {
+        return this.isBusy() ? this.getDispatchRate() + this.dispatchBacklog : 0;
+    }
 
     protected void executeCrafting(final IEnergyGrid eg, final CraftingGridCache cc) {
         if (this.suspended) return;
@@ -1255,6 +1328,8 @@ public class CraftingCPUCluster implements IAECluster, ICraftingCPU {
                     this.usedStorage = job.getByteTotal();
                     this.jobOperations = 0;
                     this.jobDispatchTicks = 0;
+                    Arrays.fill(this.dispatchHistory, 0);
+                    this.dispatchBacklog = 0;
                     this.currentJobSource = src;
                     if (src.isPlayer() && src instanceof PlayerSource ps) {
                         sourcePlayer = ps.player.getCommandSenderName();
