@@ -7,15 +7,20 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
+import net.minecraft.util.IChatComponent;
 import net.minecraft.world.World;
 
 import org.apache.logging.log4j.Level;
+import org.jspecify.annotations.Nullable;
 
 import appeng.api.config.CraftingMode;
 import appeng.api.networking.IGrid;
 import appeng.api.networking.crafting.ICraftingCPU;
 import appeng.api.networking.crafting.ICraftingCallback;
 import appeng.api.networking.crafting.ICraftingJob;
+import appeng.api.networking.crafting.compute.CraftingComputePolicies;
+import appeng.api.networking.crafting.compute.ICraftingComputePolicy;
+import appeng.api.networking.crafting.compute.ICraftingPlanningJob;
 import appeng.api.networking.security.BaseActionSource;
 import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IItemList;
@@ -35,9 +40,10 @@ import io.netty.buffer.Unpooled;
  * tree.
  */
 public class CraftingJobV2<StackType extends IAEStack<StackType>>
-        implements ICraftingJob<StackType>, Future<ICraftingJob<StackType>>, ITreeSerializable {
+        implements ICraftingJob<StackType>, Future<ICraftingJob<StackType>>, ITreeSerializable, ICraftingPlanningJob {
 
     protected volatile long totalByteCost = -1; // -1 means it needs to be recalculated
+    protected long stepsTaken = 0;
 
     public CraftingContext getContext() {
         return context;
@@ -199,26 +205,51 @@ public class CraftingJobV2<StackType extends IAEStack<StackType>>
 
     @Override
     public boolean simulateFor(int milli) {
+        return this.simulate(milli, true);
+    }
+
+    /// Calculates for up to `milli` milliseconds, and returns whether more work is needed. If `metered`, the
+    /// [ICraftingComputePolicy] may also limit the steps taken; if not, they are reported to it as overtime.
+    protected boolean simulate(int milli, boolean metered) {
         if (this.state != State.RUNNING) {
             return false;
         }
+        final ICraftingComputePolicy policy = CraftingComputePolicies.get();
+        long allowance = Long.MAX_VALUE;
+        if (policy != null && metered) {
+            allowance = policy.grantPlanningSteps(this);
+            if (allowance == ICraftingComputePolicy.REFUSE) {
+                final IChatComponent status = policy.getPlanningStatus(this);
+                this.errorMessage = status != null ? status.getUnformattedText() : "Planning refused";
+                this.state = State.CANCELLED;
+                this.endPlanning(policy);
+                return false;
+            }
+            if (allowance <= 0) {
+                return true;
+            }
+        }
         final long startTime = System.currentTimeMillis();
         final long finishTime = startTime + milli;
+        long steps = 0;
         CraftingTask.State taskState = CraftingTask.State.NEEDS_MORE_WORK;
         try {
             do {
                 taskState = context.doWork();
+                steps++;
                 totalByteCost = -1;
-            } while (taskState.needsMoreWork && System.currentTimeMillis() < finishTime && (state == State.RUNNING));
+            } while (taskState.needsMoreWork && steps < allowance
+                    && System.currentTimeMillis() < finishTime
+                    && (state == State.RUNNING));
         } catch (Exception e) {
             AELog.error(e, "Error while simulating crafting for " + originalRequest);
             errorMessage = e.toString();
             this.state = State.CANCELLED;
-            if (callback != null) {
-                callback.calculationComplete(this);
-            }
+            this.countSteps(policy, steps, metered);
+            this.endPlanning(policy);
             return false;
         }
+        this.countSteps(policy, steps, metered);
 
         if (!taskState.needsMoreWork) {
             getByteTotal();
@@ -227,12 +258,57 @@ public class CraftingJobV2<StackType extends IAEStack<StackType>>
                 AELog.log(Level.INFO, "Crafting job for %s finished with resolved steps:", originalRequest.toString());
                 AELog.logSimple(Level.INFO, context.toString());
             }
-            if (callback != null) {
-                callback.calculationComplete(this);
-            }
+            this.endPlanning(policy);
         }
 
         return taskState.needsMoreWork;
+    }
+
+    private void countSteps(@Nullable ICraftingComputePolicy policy, long steps, boolean metered) {
+        this.stepsTaken += steps;
+        if (policy != null && steps > 0) {
+            policy.reportPlanningSteps(this, steps, !metered);
+        }
+    }
+
+    private void endPlanning(@Nullable ICraftingComputePolicy policy) {
+        if (policy != null) {
+            policy.planningEnded(this);
+        }
+        if (callback != null) {
+            callback.calculationComplete(this);
+        }
+    }
+
+    @Override
+    public IGrid getPlanningGrid() {
+        return this.context.meGrid;
+    }
+
+    @Override
+    public World getPlanningWorld() {
+        return this.context.world;
+    }
+
+    @Override
+    public BaseActionSource getPlanningSource() {
+        return this.context.actionSource;
+    }
+
+    @Override
+    public IAEStack<?> getPlanningOutput() {
+        return this.originalRequest.stack;
+    }
+
+    @Override
+    public long getPlanningStepsTaken() {
+        return this.stepsTaken;
+    }
+
+    /// The status line from the [ICraftingComputePolicy], while this plan is being calculated.
+    public @Nullable IChatComponent getPlanningStatus() {
+        final ICraftingComputePolicy policy = CraftingComputePolicies.get();
+        return policy != null && this.state == State.RUNNING ? policy.getPlanningStatus(this) : null;
     }
 
     @Override
@@ -282,7 +358,7 @@ public class CraftingJobV2<StackType extends IAEStack<StackType>>
 
     @Override
     public CraftingJobV2 get() throws InterruptedException, ExecutionException {
-        this.simulateFor(Integer.MAX_VALUE);
+        this.simulate(Integer.MAX_VALUE, false);
         return this;
     }
 
@@ -290,7 +366,7 @@ public class CraftingJobV2<StackType extends IAEStack<StackType>>
     public CraftingJobV2 get(long timeout, TimeUnit unit)
             throws InterruptedException, ExecutionException, TimeoutException {
         try {
-            this.simulateFor((int) Math.min(Integer.MAX_VALUE, TimeUnit.MILLISECONDS.convert(timeout, unit)));
+            this.simulate((int) Math.min(Integer.MAX_VALUE, TimeUnit.MILLISECONDS.convert(timeout, unit)), false);
         } catch (Exception e) {
             throw new ExecutionException(e);
         }
