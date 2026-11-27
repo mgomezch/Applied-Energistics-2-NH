@@ -24,6 +24,7 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
 import net.minecraft.tileentity.TileEntity;
+import net.minecraft.world.World;
 import net.minecraftforge.common.util.ForgeDirection;
 
 import appeng.api.AEApi;
@@ -294,7 +295,7 @@ public class TileCraftingTile extends AENetworkTile implements IAEMultiBlock, IP
                     this.cluster + " does not contain any kind of blocks, which were destroyed.");
         }
 
-        this.spillInventory(this.cluster.getInventory(), places);
+        spillInventory(this.worldObj, this.cluster.getInventory(), places);
         this.cluster.destroy();
     }
 
@@ -313,7 +314,7 @@ public class TileCraftingTile extends AENetworkTile implements IAEMultiBlock, IP
             places.add(new WorldCoord(this));
         }
 
-        this.spillInventory(inv, places);
+        spillInventory(this.worldObj, inv, places);
     }
 
     private LinkedList<WorldCoord> getAdjacentAir(final TileEntity te) {
@@ -328,7 +329,10 @@ public class TileCraftingTile extends AENetworkTile implements IAEMultiBlock, IP
         return places;
     }
 
-    private void spillInventory(final MECraftingInventory inv, final LinkedList<WorldCoord> places) {
+    /// Drops what `inv` holds at `places`: items as items, fluids as fluid drops. With `limitCraftingCPUSpill`,
+    /// each place takes at most one stack, and what does not fit stays in `inv`.
+    public static void spillInventory(final World world, final MECraftingInventory inv,
+            final LinkedList<WorldCoord> places) {
         Collections.shuffle(places);
 
         for (IAEItemStack ais : (IItemList<IAEItemStack>) inv
@@ -346,7 +350,7 @@ public class TileCraftingTile extends AENetworkTile implements IAEMultiBlock, IP
                     places.add(wc);
                 }
 
-                Platform.spawnDrops(this.worldObj, wc.x, wc.y, wc.z, Collections.singletonList(g.getItemStack()));
+                Platform.spawnDrops(world, wc.x, wc.y, wc.z, Collections.singletonList(g.getItemStack()));
             }
             if (places.isEmpty()) {
                 break;
@@ -366,7 +370,7 @@ public class TileCraftingTile extends AENetworkTile implements IAEMultiBlock, IP
                     places.add(wc);
                 }
 
-                Platform.spawnDrops(this.worldObj, wc.x, wc.y, wc.z, Collections.singletonList(g.getItemStack()));
+                Platform.spawnDrops(world, wc.x, wc.y, wc.z, Collections.singletonList(g.getItemStack()));
             }
             if (places.isEmpty()) {
                 break;

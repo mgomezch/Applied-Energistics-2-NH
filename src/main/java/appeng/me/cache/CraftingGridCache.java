@@ -93,6 +93,8 @@ import appeng.crafting.CraftingWatcher;
 import appeng.crafting.fast.CraftingJobFast;
 import appeng.crafting.v2.CraftingJobV2;
 import appeng.me.cluster.implementations.CraftingCPUCluster;
+import appeng.me.cluster.implementations.HostedCraftingCPUCluster;
+import appeng.me.cluster.implementations.ICraftingCPUHost;
 import appeng.me.diagnostics.CraftingDiagnosticSessionId;
 import appeng.me.diagnostics.CraftingNetworkDiagnostics;
 import appeng.me.diagnostics.DiagnosticRowView;
@@ -196,7 +198,7 @@ public class CraftingGridCache
             }
         }
 
-        if (machine instanceof TileCraftingTile) {
+        if (machine instanceof TileCraftingTile || machine instanceof ICraftingCPUHost) {
             this.updateList = true;
         }
 
@@ -222,7 +224,7 @@ public class CraftingGridCache
             }
         }
 
-        if (machine instanceof TileCraftingTile) {
+        if (machine instanceof TileCraftingTile || machine instanceof ICraftingCPUHost) {
             this.updateList = true;
         }
 
@@ -391,13 +393,29 @@ public class CraftingGridCache
                 final TileCraftingStorageTile tile = (TileCraftingStorageTile) cst.getMachine();
                 final CraftingCPUCluster cluster = (CraftingCPUCluster) tile.getCluster();
                 if (cluster != null) {
-                    this.craftingCPUClusters.add(cluster);
+                    this.addCPUCluster(cluster);
+                }
+            }
+        }
 
-                    if (cluster.getLastCraftingLink() != null) {
-                        this.addLink((CraftingLink) cluster.getLastCraftingLink());
+        for (Object cls : StreamSupport.stream(grid.getMachinesClasses().spliterator(), false)
+                .filter(ICraftingCPUHost.class::isAssignableFrom).toArray()) {
+            for (final IGridNode hostNode : this.grid.getMachines((Class<? extends IGridHost>) cls)) {
+                final ICraftingCPUHost host = (ICraftingCPUHost) hostNode.getMachine();
+                for (final HostedCraftingCPUCluster cluster : host.getHostedCPUs()) {
+                    if (cluster != null && !cluster.isDestroyed()) {
+                        this.addCPUCluster(cluster);
                     }
                 }
             }
+        }
+    }
+
+    private void addCPUCluster(final CraftingCPUCluster cluster) {
+        this.craftingCPUClusters.add(cluster);
+
+        if (cluster.getLastCraftingLink() != null) {
+            this.addLink((CraftingLink) cluster.getLastCraftingLink());
         }
     }
 
