@@ -169,6 +169,33 @@ class HostedCraftingCPUClusterFunctionalTest {
         assertEquals("Clerk Bartleby", cpu.getName());
     }
 
+    @Test
+    void dispatchFiguresCoverTheLastSecond() {
+        host.grant = 1;
+        cpu.prepare(pattern, 64);
+
+        for (int i = 0; i < 20; i++) {
+            tick();
+        }
+
+        assertAll(
+                () -> assertEquals(20, cpu.getDispatchRate()),
+                () -> assertEquals(20 + 44, cpu.getDispatchDemand(), "The 44 crafts left were all ready"));
+    }
+
+    @Test
+    void demandIsTheRateWhenDispatchIsNotTheLimit() {
+        host.grant = 1;
+        cpu.prepare(pattern, 64);
+        cpu.extractAllIngredients();
+
+        for (int i = 0; i < 20; i++) {
+            tick();
+        }
+
+        assertAll(() -> assertEquals(0, cpu.getDispatchRate()), () -> assertEquals(0, cpu.getDispatchDemand()));
+    }
+
     private void tick() {
         cpu.updateCraftingLogic(grid, energy, cache);
     }
@@ -277,6 +304,12 @@ class HostedCraftingCPUClusterFunctionalTest {
             tasks.put(pattern, new Progress(crafts));
             inventory.injectItems(
                     AEItemStack.create(new ItemStack(Blocks.cobblestone)).setStackSize(crafts),
+                    Actionable.MODULATE);
+        }
+
+        private void extractAllIngredients() {
+            inventory.extractItems(
+                    AEItemStack.create(new ItemStack(Blocks.cobblestone)).setStackSize(Long.MAX_VALUE),
                     Actionable.MODULATE);
         }
 
