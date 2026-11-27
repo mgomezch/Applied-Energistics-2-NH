@@ -362,6 +362,14 @@ public class GuiCraftConfirm extends GuiSub implements ICraftingCPUTableHolder, 
         }
 
         this.startWithFollow.enabled = this.start.enabled;
+        if (this.ccc.canStartWhenPlanned) {
+            this.start.enabled = true;
+            this.start.displayString = GuiText.StartWhenPlanned.getLocal();
+            this.start.setTootipString(GuiText.StartWhenPlannedTooltip.getLocal());
+            this.startWithFollow.enabled = true;
+        } else if (this.start.displayString.equals(GuiText.StartWhenPlanned.getLocal())) {
+            this.start.displayString = GuiText.Start.getLocal();
+        }
 
         this.selectCPU.enabled = (displayMode == DisplayMode.LIST) && !this.isSimulation();
         this.optimizeButton.enabled = (displayMode == DisplayMode.LIST) && !this.isSimulation()

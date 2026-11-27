@@ -35,6 +35,7 @@ import appeng.api.networking.crafting.ICraftingCPU;
 import appeng.api.networking.crafting.ICraftingGrid;
 import appeng.api.networking.crafting.ICraftingJob;
 import appeng.api.networking.crafting.ICraftingLink;
+import appeng.api.networking.crafting.compute.CraftingComputePolicies;
 import appeng.api.networking.security.BaseActionSource;
 import appeng.api.networking.security.IActionHost;
 import appeng.api.networking.security.PlayerSource;
@@ -55,6 +56,7 @@ import appeng.core.sync.packets.PacketMEInventoryUpdate;
 import appeng.crafting.MECraftingInventory;
 import appeng.crafting.v2.CraftingJobV2;
 import appeng.items.contents.PinsHandler;
+import appeng.me.cache.CraftingGridCache;
 import appeng.tile.misc.TilePatternOptimizationMatrix;
 import appeng.util.Platform;
 import io.netty.buffer.ByteBuf;
@@ -107,6 +109,11 @@ public class ContainerCraftConfirm extends ContainerSubGui implements ICraftingC
     @GuiSync(12)
     public String planningStatus = "";
 
+    /// Whether the plan is still being calculated under a compute policy, and so can be handed to the network to be
+    /// started when it is ready: see [#startJob(boolean)].
+    @GuiSync(13)
+    public boolean canStartWhenPlanned = false;
+
     public ContainerCraftConfirm(final InventoryPlayer ip, final ITerminalHost te) {
         super(ip, te);
         this.host = te;
@@ -152,6 +159,10 @@ public class ContainerCraftConfirm extends ContainerSubGui implements ICraftingC
 
         this.setNoCPU(this.cpuTable.getCPUs().isEmpty());
         this.updatePlanningStatus();
+        if (this.canStartWhenPlanned && (this.isAutoStart() || this.isAutoStartAndFollow())
+                && this.startWhenPlanned(this.isAutoStartAndFollow())) {
+            return;
+        }
 
         IGrid grid = getGrid();
         if (grid != null) this.isAllowedToRunPatternOptimization = !getGrid()
@@ -320,7 +331,13 @@ public class ContainerCraftConfirm extends ContainerSubGui implements ICraftingC
         startJob(false);
     }
 
+    /// Starts the calculated plan on the selected CPU. While the plan is still being calculated under a compute
+    /// policy, hands it to the network instead, which starts it as soon as it is ready.
     public void startJob(final boolean followCraft) {
+        if (this.result == null && this.canStartWhenPlanned) {
+            this.startWhenPlanned(followCraft);
+            return;
+        }
         if (this.result != null && !this.isSimulation() && getGrid() != null) {
             final ICraftingGrid cc = this.getGrid().getCache(ICraftingGrid.class);
             CraftingCPUStatus selected = this.cpuTable.getSelectedCPU();
@@ -338,6 +355,25 @@ public class ContainerCraftConfirm extends ContainerSubGui implements ICraftingC
                 this.switchToOriginalGUI();
             }
         }
+    }
+
+    private boolean startWhenPlanned(final boolean followCraft) {
+        final Object job = this.getJob();
+        final IGrid grid = this.getGrid();
+        if (!(job instanceof CraftingJobV2<?>planning) || grid == null
+                || !(grid.getCache(ICraftingGrid.class) instanceof CraftingGridCache cache)
+                || !(this.getActionSrc() instanceof PlayerSource player)) {
+            return false;
+        }
+        if (!cache.getPlannedCrafts().startWhenPlanned(planning, player, followCraft)) {
+            return false;
+        }
+        // The network owns the plan now, so closing this screen must not cancel it.
+        this.setJob(null);
+        this.setAutoStart(false);
+        this.setAutoStartAndFollow(false);
+        this.switchToOriginalGUI();
+        return true;
     }
 
     private void pushCraftedItemToPins() {
@@ -496,10 +532,12 @@ public class ContainerCraftConfirm extends ContainerSubGui implements ICraftingC
         IChatComponent status = null;
         // The job's Future type does not admit CraftingJobV2 directly.
         final Object job = this.getJob();
-        if (job instanceof CraftingJobV2<?>planning && !planning.isDone()) {
-            status = planning.getPlanningStatus();
+        final boolean planning = job instanceof CraftingJobV2<?>v2 && !v2.isDone();
+        if (planning) {
+            status = ((CraftingJobV2<?>) job).getPlanningStatus();
         }
         this.planningStatus = status != null ? IChatComponent.Serializer.func_150696_a(status) : "";
+        this.canStartWhenPlanned = planning && CraftingComputePolicies.get() != null;
     }
 
     /// The planning status line, formatted for display, or empty.

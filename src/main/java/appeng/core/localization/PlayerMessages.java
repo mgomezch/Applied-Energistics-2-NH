@@ -72,7 +72,11 @@ public enum PlayerMessages implements Localization {
     WirelessHighlighterNetworkPrefix,
     WirelessHighlighterColorPrefix,
     CableSwapped,
-    InterfaceUpgradeRemovalBlocked;
+    InterfaceUpgradeRemovalBlocked,
+    PlannedCraftStarted,
+    PlannedCraftWaitingForCpu,
+    PlannedCraftMissing,
+    PlannedCraftFailed;
 
     @Deprecated // kept for backward compat
     public IChatComponent get() {
