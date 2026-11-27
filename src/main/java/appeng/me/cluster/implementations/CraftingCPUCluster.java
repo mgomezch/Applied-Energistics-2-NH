@@ -88,6 +88,8 @@ import appeng.api.networking.crafting.ICraftingMedium;
 import appeng.api.networking.crafting.ICraftingMedium.BlockingMode;
 import appeng.api.networking.crafting.ICraftingPatternDetails;
 import appeng.api.networking.crafting.ICraftingRequester;
+import appeng.api.networking.crafting.compute.CraftingComputePolicies;
+import appeng.api.networking.crafting.compute.ICraftingComputePolicy;
 import appeng.api.networking.energy.IEnergyGrid;
 import appeng.api.networking.events.MENetworkCraftingCpuChange;
 import appeng.api.networking.security.BaseActionSource;
@@ -169,6 +171,12 @@ public class CraftingCPUCluster implements IAECluster, ICraftingCPU {
     protected long usedStorage = 0;
     protected MachineSource machineSrc = null;
     protected int accelerator = 0;
+    /// The storage and co-processing of this CPU's legacy and metered blocks, which [#applyComputePolicy] turns into
+    /// [#availableStorage] and [#accelerator].
+    protected long legacyStorage = 0;
+    protected long meteredStorage = 0;
+    protected int legacyAccelerator = 0;
+    protected int meteredAccelerator = 0;
     protected boolean isComplete = true;
     protected int remainingOperations;
     protected boolean somethingChanged;
@@ -351,9 +359,13 @@ public class CraftingCPUCluster implements IAECluster, ICraftingCPU {
 
         if (te.isStorage()) {
             long additionalStorage = te.getStorageBytes();
-            if (Long.MAX_VALUE - additionalStorage >= this.availableStorage) {
+            if (Long.MAX_VALUE - additionalStorage >= this.legacyStorage + this.meteredStorage) {
                 // Safe to add as it does not cause overflow
-                this.availableStorage += additionalStorage;
+                if (te.isComputeMetered()) {
+                    this.meteredStorage += additionalStorage;
+                } else {
+                    this.legacyStorage += additionalStorage;
+                }
             } else {
                 // Prevent form CPU if storage overflowed
                 this.tiles.remove(te);
@@ -361,8 +373,31 @@ public class CraftingCPUCluster implements IAECluster, ICraftingCPU {
         } else if (te.isStatus()) {
             this.status.add((TileCraftingMonitorTile) te);
         } else if (te.isAccelerator()) {
-            this.accelerator += te.acceleratorValue();
+            if (te.isComputeMetered()) {
+                this.meteredAccelerator += te.acceleratorValue();
+            } else {
+                this.legacyAccelerator += te.acceleratorValue();
+            }
         }
+        this.applyComputePolicy();
+    }
+
+    /// Sets this CPU's storage and co-processing from its blocks, through the [ICraftingComputePolicy] if there is
+    /// one. See [ICraftingComputePolicy#meterNewCraftingBlocks].
+    protected void applyComputePolicy() {
+        final ICraftingComputePolicy policy = CraftingComputePolicies.get();
+        if (policy == null) {
+            this.availableStorage = this.legacyStorage + this.meteredStorage;
+            this.accelerator = this.legacyAccelerator + this.meteredAccelerator;
+        } else {
+            this.availableStorage = policy.effectiveStorage(this.legacyStorage, this.meteredStorage);
+            this.accelerator = policy.effectiveCoProcessors(this.legacyAccelerator, this.meteredAccelerator);
+        }
+    }
+
+    /// Whether any of this CPU's storage or co-processing blocks were placed before they were metered.
+    public boolean hasLegacyBlocks() {
+        return this.legacyStorage > 0 || this.legacyAccelerator > 0;
     }
 
     public boolean canAccept(final IAEStack<?> input) {
