@@ -20,6 +20,7 @@ import java.util.LinkedList;
 import java.util.Set;
 
 import net.minecraft.block.Block;
+import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
@@ -32,6 +33,8 @@ import appeng.api.config.Actionable;
 import appeng.api.implementations.IPowerChannelState;
 import appeng.api.networking.GridFlags;
 import appeng.api.networking.IGridHost;
+import appeng.api.networking.crafting.compute.CraftingComputePolicies;
+import appeng.api.networking.crafting.compute.ICraftingComputePolicy;
 import appeng.api.networking.events.MENetworkChannelsChanged;
 import appeng.api.networking.events.MENetworkCraftingPatternChange;
 import appeng.api.networking.events.MENetworkEventSubscribe;
@@ -63,6 +66,8 @@ public class TileCraftingTile extends AENetworkTile implements IAEMultiBlock, IP
 
     private NBTTagCompound previousState = null;
     private boolean isCoreBlock = false;
+    /// See [ICraftingComputePolicy#meterNewCraftingBlocks].
+    private boolean computeMetered = false;
     private CraftingCPUCluster cluster;
     private static final int ACCELERATOR_SCALE_FACTOR = 4;
 
@@ -184,9 +189,24 @@ public class TileCraftingTile extends AENetworkTile implements IAEMultiBlock, IP
         return this.cluster != null;
     }
 
+    @Override
+    public void onPlacement(final ItemStack stack, final EntityPlayer player, final int side) {
+        super.onPlacement(stack, player, side);
+        final ICraftingComputePolicy policy = CraftingComputePolicies.get();
+        this.computeMetered = policy != null && policy.meterNewCraftingBlocks();
+    }
+
+    /// Whether this block was placed while an [ICraftingComputePolicy] metered new crafting CPU blocks.
+    public boolean isComputeMetered() {
+        return this.computeMetered;
+    }
+
     @TileEvent(TileEventType.WORLD_NBT_WRITE)
     public void writeToNBT_TileCraftingTile(final NBTTagCompound data) {
         data.setBoolean("core", this.isCoreBlock());
+        if (this.computeMetered) {
+            data.setBoolean("computeMetered", true);
+        }
         if (this.isCoreBlock()) {
             if (this.cluster != null) {
                 this.cluster.writeToNBT(data);
@@ -203,6 +223,7 @@ public class TileCraftingTile extends AENetworkTile implements IAEMultiBlock, IP
     @TileEvent(TileEventType.WORLD_NBT_READ)
     public void readFromNBT_TileCraftingTile(final NBTTagCompound data) {
         this.setCoreBlock(data.getBoolean("core"));
+        this.computeMetered = data.getBoolean("computeMetered");
         if (this.isCoreBlock()) {
             if (this.cluster != null) {
                 this.cluster.readFromNBT(data);
