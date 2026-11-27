@@ -18,6 +18,9 @@ import appeng.api.networking.crafting.ICraftingCPU;
 import appeng.api.networking.crafting.ICraftingCallback;
 import appeng.api.networking.crafting.ICraftingJob;
 import appeng.api.networking.crafting.ICraftingPatternDetails;
+import appeng.api.networking.crafting.compute.CraftingComputePolicies;
+import appeng.api.networking.crafting.compute.ICraftingComputePolicy;
+import appeng.api.networking.crafting.compute.ICraftingPlanningJob;
 import appeng.api.networking.security.BaseActionSource;
 import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IItemList;
@@ -40,7 +43,8 @@ import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectLongBiConsumer;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 
-public final class CraftingJobFast<StackType extends IAEStack<StackType>> implements ICraftingJob<StackType> {
+public final class CraftingJobFast<StackType extends IAEStack<StackType>>
+        implements ICraftingJob<StackType>, ICraftingPlanningJob {
 
     private final CraftingContext context;
     private final CraftingRequest originalRequest;
@@ -52,6 +56,7 @@ public final class CraftingJobFast<StackType extends IAEStack<StackType>> implem
     private boolean calculated = false;
     private boolean isSimulated = false;
     private long byteCost = 0;
+    private long stepsTaken = 0;
     private String errorMsg = "";
 
     public CraftingJobFast(final World world, final IGrid meGrid, final BaseActionSource actionSource,
@@ -194,7 +199,42 @@ public final class CraftingJobFast<StackType extends IAEStack<StackType>> implem
             isSimulated = true;
         } finally {
             calculated = true;
+            // The whole plan is calculated at once, so its steps can only be reported as overtime. A step here is
+            // one pattern used in the plan.
+            this.stepsTaken = this.tasks.size();
+            final ICraftingComputePolicy policy = CraftingComputePolicies.get();
+            if (policy != null) {
+                if (this.stepsTaken > 0) {
+                    policy.reportPlanningSteps(this, this.stepsTaken, true);
+                }
+                policy.planningEnded(this);
+            }
         }
+    }
+
+    @Override
+    public IGrid getPlanningGrid() {
+        return this.context.meGrid;
+    }
+
+    @Override
+    public World getPlanningWorld() {
+        return this.context.world;
+    }
+
+    @Override
+    public BaseActionSource getPlanningSource() {
+        return this.context.actionSource;
+    }
+
+    @Override
+    public IAEStack<?> getPlanningOutput() {
+        return this.originalRequest.stack;
+    }
+
+    @Override
+    public long getPlanningStepsTaken() {
+        return this.stepsTaken;
     }
 
     private <T> long addCountToMap(AbstractObject2LongMap<T> map, T key, long count) {
