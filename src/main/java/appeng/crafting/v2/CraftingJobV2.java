@@ -47,6 +47,11 @@ public class CraftingJobV2<StackType extends IAEStack<StackType>>
     /// For the crafting log: when planning started, and in how many slices it ran.
     protected long planningStartMillis = 0;
     protected long planningSlices = 0;
+    /// For [#getPlanningRate]: the world time and step count when the current one-second sample began, and the rate
+    /// measured over the last complete sample.
+    private long rateSampleTick = -1;
+    private long rateSampleSteps = 0;
+    private long planningRate = 0;
 
     public CraftingContext getContext() {
         return context;
@@ -229,6 +234,7 @@ public class CraftingJobV2<StackType extends IAEStack<StackType>>
                 return false;
             }
             if (allowance <= 0) {
+                this.sampleRate();
                 return true;
             }
         }
@@ -279,6 +285,7 @@ public class CraftingJobV2<StackType extends IAEStack<StackType>>
 
     private void countSteps(@Nullable ICraftingComputePolicy policy, long steps, boolean metered) {
         this.stepsTaken += steps;
+        this.sampleRate();
         if (policy != null && steps > 0) {
             policy.reportPlanningSteps(this, steps, !metered);
         }
@@ -316,6 +323,27 @@ public class CraftingJobV2<StackType extends IAEStack<StackType>>
     @Override
     public long getPlanningStepsTaken() {
         return this.stepsTaken;
+    }
+
+    @Override
+    public long getPlanningRate() {
+        return this.state == State.RUNNING ? this.planningRate : 0;
+    }
+
+    private void sampleRate() {
+        final World world = this.context.world;
+        if (world == null) {
+            return;
+        }
+        final long now = world.getTotalWorldTime();
+        if (this.rateSampleTick < 0) {
+            this.rateSampleTick = now;
+            this.rateSampleSteps = this.stepsTaken;
+        } else if (now - this.rateSampleTick >= 20) {
+            this.planningRate = (this.stepsTaken - this.rateSampleSteps) * 20 / (now - this.rateSampleTick);
+            this.rateSampleTick = now;
+            this.rateSampleSteps = this.stepsTaken;
+        }
     }
 
     /// The status line from the [ICraftingComputePolicy], while this plan is being calculated.
