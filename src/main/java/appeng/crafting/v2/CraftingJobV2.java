@@ -290,7 +290,7 @@ public class CraftingJobV2<StackType extends IAEStack<StackType>>
     public CraftingJobV2 get(long timeout, TimeUnit unit)
             throws InterruptedException, ExecutionException, TimeoutException {
         try {
-            this.simulateFor((int) unit.convert(timeout, TimeUnit.MILLISECONDS));
+            this.simulateFor((int) Math.min(Integer.MAX_VALUE, TimeUnit.MILLISECONDS.convert(timeout, unit)));
         } catch (Exception e) {
             throw new ExecutionException(e);
         }
