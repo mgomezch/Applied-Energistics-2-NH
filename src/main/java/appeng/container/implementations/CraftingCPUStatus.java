@@ -9,22 +9,33 @@ import java.text.NumberFormat;
 
 import net.minecraft.nbt.CompressedStreamTools;
 import net.minecraft.nbt.NBTTagCompound;
+import net.minecraft.util.IChatComponent;
 
 import org.jspecify.annotations.Nullable;
 
 import appeng.api.config.CraftingAllow;
 import appeng.api.networking.crafting.ICraftingCPU;
+import appeng.api.networking.security.PlayerSource;
 import appeng.api.storage.data.IAEStack;
+import appeng.crafting.v2.CraftingJobV2;
+import appeng.me.cache.PlannedCrafts;
+import appeng.me.cluster.implementations.CraftingCPUCluster;
 import appeng.util.IWideReadableNumberConverter;
 import appeng.util.ItemSorters;
 import appeng.util.Platform;
 import appeng.util.ReadableNumberConverter;
 import io.netty.buffer.ByteBuf;
 
-/**
- * Summary status for the crafting CPU selection widget
- */
+/// Summary status for the crafting CPU selection widget.
+///
+/// An entry is usually a CPU. In crafting status screens it can also be a plan still being calculated
+/// ([#KIND_PLANNING]) or calculated and waiting for a free CPU ([#KIND_WAITING_FOR_CPU]), from
+/// [appeng.me.cache.PlannedCrafts]. Plan entries are never offered as targets for a job.
 public class CraftingCPUStatus implements Comparable<CraftingCPUStatus> {
+
+    public static final int KIND_CPU = 0;
+    public static final int KIND_PLANNING = 1;
+    public static final int KIND_WAITING_FOR_CPU = 2;
 
     private static final IWideReadableNumberConverter NUMBER_CONVERTER = ReadableNumberConverter.INSTANCE;
 
@@ -45,6 +56,14 @@ public class CraftingCPUStatus implements Comparable<CraftingCPUStatus> {
     private final boolean isSuspended;
     private final String sourcePlayer;
     private final boolean craftingLinkStandalone;
+    private final int kind;
+    private final PlannedCrafts.@Nullable Entry serverPlan;
+    private final long planningSteps;
+    private final long planningRate;
+    /// The compute policy's status line for a plan, as chat component JSON, or empty.
+    private final String planningStatus;
+    private final long dispatchRate;
+    private final long dispatchDemand;
 
     public CraftingCPUStatus() {
         this.serverCluster = null;
@@ -62,6 +81,13 @@ public class CraftingCPUStatus implements Comparable<CraftingCPUStatus> {
         this.isSuspended = false;
         this.sourcePlayer = null;
         this.craftingLinkStandalone = false;
+        this.kind = KIND_CPU;
+        this.serverPlan = null;
+        this.planningSteps = 0;
+        this.planningRate = 0;
+        this.planningStatus = "";
+        this.dispatchRate = 0;
+        this.dispatchDemand = 0;
     }
 
     public CraftingCPUStatus(ICraftingCPU cluster, int serial) {
@@ -88,6 +114,47 @@ public class CraftingCPUStatus implements Comparable<CraftingCPUStatus> {
         this.isSuspended = cluster.isSuspended();
         this.sourcePlayer = cluster.getSourcePlayer();
         this.craftingLinkStandalone = cluster.isCraftingLinkStandalone();
+        this.kind = KIND_CPU;
+        this.serverPlan = null;
+        this.planningSteps = 0;
+        this.planningRate = 0;
+        this.planningStatus = "";
+        if (cluster instanceof CraftingCPUCluster cpu) {
+            this.dispatchRate = cpu.getDispatchRate();
+            this.dispatchDemand = cpu.getDispatchDemand();
+        } else {
+            this.dispatchRate = 0;
+            this.dispatchDemand = 0;
+        }
+    }
+
+    public CraftingCPUStatus(PlannedCrafts.Entry plan, int serial) {
+        final CraftingJobV2<?> job = plan.getJob();
+        this.serverCluster = null;
+        this.serverPlan = plan;
+        this.kind = plan.isWaitingForCpu() ? KIND_WAITING_FOR_CPU : KIND_PLANNING;
+        this.name = "";
+        this.serial = serial;
+        this.isBusy = false;
+        this.crafting = plan.getOutput();
+        this.usedStorage = 0;
+        this.storage = 0;
+        this.coprocessors = 0;
+        this.totalItems = 0;
+        this.remainingItems = 0;
+        this.craftingElapsedTime = 0;
+        this.allowMode = CraftingAllow.ALLOW_ALL;
+        this.isSuspended = false;
+        this.sourcePlayer = plan.getSource() instanceof PlayerSource ps && ps.player != null
+                ? ps.player.getCommandSenderName()
+                : null;
+        this.craftingLinkStandalone = false;
+        this.planningSteps = job.getPlanningStepsTaken();
+        this.planningRate = job.getPlanningRate();
+        final IChatComponent status = job.getPlanningStatus();
+        this.planningStatus = status != null ? IChatComponent.Serializer.func_150696_a(status) : "";
+        this.dispatchRate = 0;
+        this.dispatchDemand = 0;
     }
 
     public CraftingCPUStatus(NBTTagCompound i) {
@@ -107,6 +174,13 @@ public class CraftingCPUStatus implements Comparable<CraftingCPUStatus> {
         this.isSuspended = i.getBoolean("isSuspended");
         this.sourcePlayer = i.hasKey("sourcePlayer") ? i.getString("sourcePlayer") : null;
         this.craftingLinkStandalone = i.getBoolean("craftingLinkStandalone");
+        this.kind = i.getInteger("kind");
+        this.serverPlan = null;
+        this.planningSteps = i.getLong("planningSteps");
+        this.planningRate = i.getLong("planningRate");
+        this.planningStatus = i.getString("planningStatus");
+        this.dispatchRate = i.getLong("dispatchRate");
+        this.dispatchDemand = i.getLong("dispatchDemand");
     }
 
     public CraftingCPUStatus(ByteBuf packet) throws IOException {
@@ -143,6 +217,18 @@ public class CraftingCPUStatus implements Comparable<CraftingCPUStatus> {
         i.setBoolean("craftingLinkStandalone", this.craftingLinkStandalone);
         if (this.sourcePlayer != null) {
             i.setString("sourcePlayer", this.sourcePlayer);
+        }
+        if (this.kind != KIND_CPU) {
+            i.setInteger("kind", this.kind);
+            i.setLong("planningSteps", this.planningSteps);
+            i.setLong("planningRate", this.planningRate);
+            if (!this.planningStatus.isEmpty()) {
+                i.setString("planningStatus", this.planningStatus);
+            }
+        }
+        if (this.isBusy) {
+            i.setLong("dispatchRate", this.dispatchRate);
+            i.setLong("dispatchDemand", this.dispatchDemand);
         }
     }
 
@@ -220,6 +306,51 @@ public class CraftingCPUStatus implements Comparable<CraftingCPUStatus> {
 
     public boolean isCraftingLinkStandalone() {
         return craftingLinkStandalone;
+    }
+
+    /// [#KIND_CPU], [#KIND_PLANNING] or [#KIND_WAITING_FOR_CPU].
+    public int getKind() {
+        return kind;
+    }
+
+    public boolean isPlan() {
+        return kind != KIND_CPU;
+    }
+
+    /// On the server, the plan this entry shows, if it is one.
+    public PlannedCrafts.@Nullable Entry getServerPlan() {
+        return serverPlan;
+    }
+
+    public long getPlanningSteps() {
+        return planningSteps;
+    }
+
+    /// Planning steps per second.
+    public long getPlanningRate() {
+        return planningRate;
+    }
+
+    /// The compute policy's status line for a plan, formatted for display, or empty.
+    public String getPlanningStatus() {
+        if (planningStatus.isEmpty()) {
+            return "";
+        }
+        try {
+            return IChatComponent.Serializer.func_150699_a(planningStatus).getFormattedText();
+        } catch (RuntimeException e) {
+            return "";
+        }
+    }
+
+    /// Operations dispatched over the last second: see [CraftingCPUCluster#getDispatchRate].
+    public long getDispatchRate() {
+        return dispatchRate;
+    }
+
+    /// Operations per second needed to dispatch without delay: see [CraftingCPUCluster#getDispatchDemand].
+    public long getDispatchDemand() {
+        return dispatchDemand;
     }
 
     @Override

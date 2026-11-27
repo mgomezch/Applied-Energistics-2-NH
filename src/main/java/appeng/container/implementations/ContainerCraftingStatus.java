@@ -16,6 +16,8 @@ import net.minecraft.entity.player.InventoryPlayer;
 import net.minecraft.inventory.Slot;
 import net.minecraft.item.ItemStack;
 
+import appeng.api.networking.IGrid;
+import appeng.api.networking.crafting.ICraftingGrid;
 import appeng.api.storage.ITerminalHost;
 import appeng.client.gui.IGuiSub;
 import appeng.container.PrimaryGui;
@@ -23,6 +25,8 @@ import appeng.container.guisync.GuiSync;
 import appeng.container.interfaces.IContainerSubGui;
 import appeng.container.interfaces.ICraftingCPUSelectorContainer;
 import appeng.container.slot.SlotInaccessible;
+import appeng.me.cache.CraftingGridCache;
+import appeng.me.cache.PlannedCrafts;
 import appeng.tile.inventory.AppEngInternalInventory;
 import appeng.util.Platform;
 import cpw.mods.fml.relauncher.Side;
@@ -36,7 +40,7 @@ public class ContainerCraftingStatus extends ContainerCraftingCPU
 
     public ContainerCraftingStatus(final InventoryPlayer ip, final ITerminalHost te) {
         super(ip, te);
-        cpuTable = new ContainerCPUTable(this, this::setCPU, true, c -> true);
+        cpuTable = new ContainerCPUTable(this, this::setCPU, true, c -> true, true);
 
         // sub gui copy paste
         this.primaryGuiButtonIcon = new SlotInaccessible(new AppEngInternalInventory(null, 1), 0, 0, -9000);
@@ -70,6 +74,21 @@ public class ContainerCraftingStatus extends ContainerCraftingCPU
 
     public List<CraftingCPUStatus> getCPUs() {
         return cpuTable.getCPUs();
+    }
+
+    /// Cancels the selected CPU's job, or the selected plan.
+    @Override
+    public void cancelCrafting() {
+        final CraftingCPUStatus selected = cpuTable.getSelectedCPU();
+        final PlannedCrafts.Entry plan = selected != null ? selected.getServerPlan() : null;
+        if (plan != null) {
+            final IGrid grid = getNetwork();
+            if (grid != null && grid.getCache(ICraftingGrid.class) instanceof CraftingGridCache cache) {
+                cache.getPlannedCrafts().cancel(plan);
+            }
+            return;
+        }
+        super.cancelCrafting();
     }
 
     // sub gui copy paste

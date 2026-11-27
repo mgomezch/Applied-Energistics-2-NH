@@ -34,6 +34,7 @@ import appeng.client.gui.widgets.GuiImgButton;
 import appeng.client.gui.widgets.GuiTabButton;
 import appeng.client.gui.widgets.ICraftingCPUTableHolder;
 import appeng.container.implementations.ContainerCraftingStatus;
+import appeng.container.implementations.CraftingCPUStatus;
 import appeng.core.AEConfig;
 import appeng.core.AELog;
 import appeng.core.localization.ButtonToolTips;
@@ -139,6 +140,13 @@ public class GuiCraftingStatus extends GuiCraftingCPU implements ICraftingCPUTab
                 tallMode ? TerminalStyle.TALL : TerminalStyle.SMALL);
         this.buttonList.add(switchTallMode);
         this.cpuTable.addButtons(this.buttonList, this.guiLeft, this.guiTop);
+    }
+
+    /// A selected plan can be cancelled too.
+    @Override
+    protected boolean canCancel() {
+        final CraftingCPUStatus selected = this.cpuTable.getContainer().getSelectedCPU();
+        return super.canCancel() || selected != null && selected.isPlan();
     }
 
     @Override

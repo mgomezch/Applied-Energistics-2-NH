@@ -26,6 +26,8 @@ import appeng.container.interfaces.ICraftingCPUSelectorContainer;
 import appeng.core.AELog;
 import appeng.core.sync.network.NetworkHandler;
 import appeng.core.sync.packets.PacketCraftingCPUTableUpdate;
+import appeng.me.cache.CraftingGridCache;
+import appeng.me.cache.PlannedCrafts;
 import appeng.util.Platform;
 
 public class ContainerCPUTable implements ICraftingCPUSelectorContainer {
@@ -33,8 +35,10 @@ public class ContainerCPUTable implements ICraftingCPUSelectorContainer {
     private final AEBaseContainer parent;
 
     private ImmutableSet<ICraftingCPU> lastCpuSet = null;
+    private List<PlannedCrafts.Entry> lastPlans = Collections.emptyList();
     private List<CraftingCPUStatus> cpus = new ArrayList<>();
-    private final WeakHashMap<ICraftingCPU, Integer> cpuSerialMap = new WeakHashMap<>();
+    /// Serials of CPUs and of plans ([PlannedCrafts.Entry]).
+    private final WeakHashMap<Object, Integer> cpuSerialMap = new WeakHashMap<>();
     private int nextCpuSerial = 1;
     private int lastUpdate = 0;
 
@@ -44,6 +48,7 @@ public class ContainerCPUTable implements ICraftingCPUSelectorContainer {
     private final Consumer<ICraftingCPU> onCPUChange;
     private final boolean preferBusyCPUs;
     private final Predicate<CraftingCPUStatus> cpuFilter;
+    private final boolean showPlans;
     private CPUSortBy cpuSortMode = CPUSortBy.NAME;
     private SortDir cpuSortDirection = SortDir.ASCENDING;
 
@@ -86,6 +91,14 @@ public class ContainerCPUTable implements ICraftingCPUSelectorContainer {
      */
     public ContainerCPUTable(AEBaseContainer parent, Consumer<ICraftingCPU> onCPUChange, boolean preferBusyCPUs,
             Predicate<CraftingCPUStatus> cpuFilter) {
+        this(parent, onCPUChange, preferBusyCPUs, cpuFilter, false);
+    }
+
+    /// @param showPlans Whether to list the network's plans in progress after its CPUs, as in crafting status
+    /// screens. Plans are never passed to `onCPUChange`.
+    public ContainerCPUTable(AEBaseContainer parent, Consumer<ICraftingCPU> onCPUChange, boolean preferBusyCPUs,
+            Predicate<CraftingCPUStatus> cpuFilter, boolean showPlans) {
+        this.showPlans = showPlans;
         this.parent = parent;
         this.onCPUChange = onCPUChange;
         this.preferBusyCPUs = preferBusyCPUs;
@@ -104,11 +117,15 @@ public class ContainerCPUTable implements ICraftingCPUSelectorContainer {
         if (Platform.isServer() && network != null) {
             final ICraftingGrid cc = network.getCache(ICraftingGrid.class);
             final ImmutableSet<ICraftingCPU> cpuSet = cc.getCpus();
+            final List<PlannedCrafts.Entry> plans = this.showPlans && cc instanceof CraftingGridCache cgc
+                    ? new ArrayList<>(cgc.getPlannedCrafts().getEntries())
+                    : Collections.emptyList();
             // Update at least once a second
             ++lastUpdate;
-            if (!cpuSet.equals(lastCpuSet) || lastUpdate > 20) {
+            if (!cpuSet.equals(lastCpuSet) || !plans.equals(lastPlans) || lastUpdate > 20) {
                 lastUpdate = 0;
                 lastCpuSet = cpuSet;
+                lastPlans = plans;
                 updateCpuList();
                 sendCPUs(crafters);
             }
@@ -153,6 +170,9 @@ public class ContainerCPUTable implements ICraftingCPUSelectorContainer {
             this.cpus.add(new CraftingCPUStatus(cpu, serial));
         }
         this.sortCPUs();
+        for (PlannedCrafts.Entry plan : lastPlans) {
+            this.cpus.add(new CraftingCPUStatus(plan, getOrAssignCpuSerial(plan)));
+        }
     }
 
     private void sortCPUs() {
@@ -160,7 +180,11 @@ public class ContainerCPUTable implements ICraftingCPUSelectorContainer {
         if (this.cpuSortDirection == SortDir.DESCENDING) {
             comparator = comparator.reversed();
         }
+        // Plans stay after the CPUs, in the order they were begun.
+        final List<CraftingCPUStatus> plans = new ArrayList<>();
+        this.cpus.removeIf(c -> c.isPlan() && plans.add(c));
         this.cpus.sort(comparator);
+        this.cpus.addAll(plans);
     }
 
     private Comparator<CraftingCPUStatus> getComparatorForSortMode() {
@@ -200,7 +224,7 @@ public class ContainerCPUTable implements ICraftingCPUSelectorContainer {
         };
     }
 
-    private int getOrAssignCpuSerial(ICraftingCPU cpu) {
+    private int getOrAssignCpuSerial(Object cpu) {
         return cpuSerialMap.computeIfAbsent(cpu, unused -> nextCpuSerial++);
     }
 

@@ -307,9 +307,13 @@ public class GuiCraftingCPU extends AEBaseGui implements IGuiTooltipHandler {
         return !this.visualState.isEmpty();
     }
 
+    protected boolean canCancel() {
+        return this.hasVisualEntries();
+    }
+
     @Override
     public void drawScreen(final int mouseX, final int mouseY, final float btn) {
-        this.cancel.enabled = this.hasVisualEntries();
+        this.cancel.enabled = this.canCancel();
         this.suspend.visible = this.hasVisualEntries();
         this.updateSuspendButtonText();
         this.changeAllow.set(this.container.allow);
