@@ -44,6 +44,9 @@ public class CraftingJobV2<StackType extends IAEStack<StackType>>
 
     protected volatile long totalByteCost = -1; // -1 means it needs to be recalculated
     protected long stepsTaken = 0;
+    /// For the crafting log: when planning started, and in how many slices it ran.
+    protected long planningStartMillis = 0;
+    protected long planningSlices = 0;
 
     public CraftingContext getContext() {
         return context;
@@ -231,6 +234,9 @@ public class CraftingJobV2<StackType extends IAEStack<StackType>>
         }
         final long startTime = System.currentTimeMillis();
         final long finishTime = startTime + milli;
+        if (this.planningSlices++ == 0) {
+            this.planningStartMillis = startTime;
+        }
         long steps = 0;
         CraftingTask.State taskState = CraftingTask.State.NEEDS_MORE_WORK;
         try {
@@ -254,6 +260,13 @@ public class CraftingJobV2<StackType extends IAEStack<StackType>>
         if (!taskState.needsMoreWork) {
             getByteTotal();
             this.state = taskState == CraftingTask.State.FAILURE ? State.CANCELLED : State.FINISHED;
+            AELog.crafting(
+                    "Planned job for %s: %d steps, %d bytes, %d ms over %d slices.",
+                    originalRequest.stack,
+                    this.stepsTaken,
+                    this.getByteTotal(),
+                    System.currentTimeMillis() - this.planningStartMillis,
+                    this.planningSlices);
             if (AELog.isCraftingDebugLogEnabled()) {
                 AELog.log(Level.INFO, "Crafting job for %s finished with resolved steps:", originalRequest.toString());
                 AELog.logSimple(Level.INFO, context.toString());

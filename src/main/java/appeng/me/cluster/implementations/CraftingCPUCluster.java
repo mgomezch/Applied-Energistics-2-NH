@@ -140,6 +140,7 @@ import cpw.mods.fml.common.FMLCommonHandler;
 public class CraftingCPUCluster implements IAECluster, ICraftingCPU {
 
     protected static final String LOG_MARK_AS_COMPLETE = "Completed job for %s.";
+    protected static final String LOG_JOB_DISPATCH = "Dispatched job for %s: %d bytes, %d operations over %d ticks.";
 
     protected final WorldCoord min;
     protected final WorldCoord max;
@@ -179,6 +180,9 @@ public class CraftingCPUCluster implements IAECluster, ICraftingCPU {
     protected int meteredAccelerator = 0;
     protected boolean isComplete = true;
     protected int remainingOperations;
+    /// Operations performed, and ticks with work to dispatch, for the current job, for the crafting log.
+    protected long jobOperations;
+    protected long jobDispatchTicks;
     protected boolean somethingChanged;
     private boolean deferMarkDirty;
     private boolean markDirtyPending;
@@ -619,6 +623,7 @@ public class CraftingCPUCluster implements IAECluster, ICraftingCPU {
             final IAEStack<?> logStack = this.finalOutput.getOriginalOutput().copy();
             logStack.setStackSize(this.startItemCount);
             AELog.crafting(LOG_MARK_AS_COMPLETE, logStack);
+            AELog.crafting(LOG_JOB_DISPATCH, logStack, this.usedStorage, this.jobOperations, this.jobDispatchTicks);
         }
 
         craftCompleteListeners.forEach(
@@ -836,6 +841,8 @@ public class CraftingCPUCluster implements IAECluster, ICraftingCPU {
 
         this.remainingOperations = this.computeOperationBudget();
         final int started = this.remainingOperations;
+        // Counted before dispatching, since a job can complete during its last dispatch.
+        this.jobDispatchTicks++;
 
         // Shallow copy tasks so we may remove them after visiting
         this.workableTasks.clear();
@@ -1019,6 +1026,7 @@ public class CraftingCPUCluster implements IAECluster, ICraftingCPU {
                         eg.extractAEPower(sum, Actionable.MODULATE, PowerMultiplier.CONFIG);
                         this.somethingChanged = true;
                         this.remainingOperations--;
+                        this.jobOperations++;
                         pushedPattern = true;
 
                         if (!this.finalOutput.isFakeCrafting() && this.finalOutput.isFinalPattern(details)) {
@@ -1245,6 +1253,8 @@ public class CraftingCPUCluster implements IAECluster, ICraftingCPU {
                     this.isComplete = false;
                     this.suspended = false;
                     this.usedStorage = job.getByteTotal();
+                    this.jobOperations = 0;
+                    this.jobDispatchTicks = 0;
                     this.currentJobSource = src;
                     if (src.isPlayer() && src instanceof PlayerSource ps) {
                         sourcePlayer = ps.player.getCommandSenderName();
