@@ -545,8 +545,13 @@ public class CraftingCPUCluster implements IAECluster, ICraftingCPU {
         if (this.deferMarkDirty) {
             this.markDirtyPending = true;
         } else {
-            this.getCore().markDirty();
+            this.markCoreDirty();
         }
+    }
+
+    /// Tells whatever persists this CPU's job that the job changed.
+    protected void markCoreDirty() {
+        this.getCore().markDirty();
     }
 
     protected void postCraftingStatusChange(final IAEStack<?> diff) {
@@ -615,6 +620,11 @@ public class CraftingCPUCluster implements IAECluster, ICraftingCPU {
 
     protected Iterator<Entry<IMEMonitorHandlerReceiver, Object>> getListeners() {
         return this.listeners.entrySet().iterator();
+    }
+
+    /// Whether this CPU is powered and on a network, and so may dispatch.
+    protected boolean isCoreActive() {
+        return this.getCore().isActive();
     }
 
     protected TileCraftingTile getCore() {
@@ -763,7 +773,7 @@ public class CraftingCPUCluster implements IAECluster, ICraftingCPU {
     }
 
     public void updateCraftingLogic(final IGrid grid, final IEnergyGrid eg, final CraftingGridCache cc) {
-        if (!this.getCore().isActive()) {
+        if (!this.isCoreActive()) {
             return;
         }
 
@@ -789,7 +799,7 @@ public class CraftingCPUCluster implements IAECluster, ICraftingCPU {
             return;
         }
 
-        this.remainingOperations = this.accelerator + 1 - (this.usedOps[0] + this.usedOps[1] + this.usedOps[2]);
+        this.remainingOperations = this.computeOperationBudget();
         final int started = this.remainingOperations;
 
         // Shallow copy tasks so we may remove them after visiting
@@ -809,6 +819,7 @@ public class CraftingCPUCluster implements IAECluster, ICraftingCPU {
             this.usedOps[2] = this.usedOps[1];
             this.usedOps[1] = this.usedOps[0];
             this.usedOps[0] = started - this.remainingOperations;
+            this.onOperationsUsed(this.usedOps[0]);
 
             this.knownBusyMediums.clear();
 
@@ -823,6 +834,16 @@ public class CraftingCPUCluster implements IAECluster, ICraftingCPU {
             }
         }
     }
+
+    /// How many operations this CPU may perform this tick. An operation is one pattern pushed to one crafting medium.
+    /// A stock CPU allows one more than its co-processing value over every four ticks.
+    protected int computeOperationBudget() {
+        return this.accelerator + 1 - (this.usedOps[0] + this.usedOps[1] + this.usedOps[2]);
+    }
+
+    /// Called after each tick's dispatch with the operations actually performed, which may be fewer than
+    /// [#computeOperationBudget] allowed.
+    protected void onOperationsUsed(final int used) {}
 
     protected void executeCrafting(final IEnergyGrid eg, final CraftingGridCache cc) {
         if (this.suspended) return;
