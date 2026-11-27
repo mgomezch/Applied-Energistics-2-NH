@@ -205,11 +205,18 @@ public class GuiCraftingCPUTable {
                 }
                 int x = -CPU_TABLE_WIDTH + 9;
                 int y = 19 + (i - firstCpu) * CPU_TABLE_SLOT_HEIGHT;
-                final int slotRow = this.getSlotRow(cpu, selectedCpuSerial, hoveredCpu);
-                if (slotRow == SLOT_ROW_NORMAL) {
-                    ScreenColor.setGuiColor();
+                final int slotRow;
+                if (cpu.isPlan() && cpu.getSerial() != selectedCpuSerial
+                        && (hoveredCpu == null || hoveredCpu.getSerial() != cpu.getSerial())) {
+                    slotRow = SLOT_ROW_NORMAL;
+                    GL11.glColor4f(0.8F, 0.75F, 1.0F, 1.0F);
                 } else {
-                    ScreenColor.resetGuiColor();
+                    slotRow = this.getSlotRow(cpu, selectedCpuSerial, hoveredCpu);
+                    if (slotRow == SLOT_ROW_NORMAL) {
+                        ScreenColor.setGuiColor();
+                    } else {
+                        ScreenColor.resetGuiColor();
+                    }
                 }
                 parent.bindTexture("guis/cpu_selector.png");
                 parent.drawTexturedModalRect(
@@ -236,7 +243,7 @@ public class GuiCraftingCPUTable {
                         : CPU_NAME_X;
                 final int nameRight = cpu.getCrafting() != null ? JOB_ICON_X - 1 : CPU_TABLE_SLOT_WIDTH - 3;
 
-                String name = cpu.getName();
+                String name = cpu.isPlan() ? planLabel(cpu) : cpu.getName();
                 if (name == null || name.isEmpty()) {
                     name = GuiText.CPUs.getLocal() + " #" + NumberFormat.getInstance().format((cpu.getSerial()));
                 }
@@ -262,8 +269,9 @@ public class GuiCraftingCPUTable {
                     parent.drawTexturedModalRect(0, 0, uv_x * 16, uv_y * 16, 16, 16);
                     GL11.glTranslatef(18.0f, 2.0f, 0.0f);
                     String amount = NumberFormat.getInstance().format(craftingStack.getStackSize());
-                    double craftingPercentage = (double) (cpu.getTotalItems() - Math.max(cpu.getRemainingItems(), 0))
-                            / (double) cpu.getTotalItems();
+                    double craftingPercentage = cpu.getTotalItems() <= 0 ? 0
+                            : (double) (cpu.getTotalItems() - Math.max(cpu.getRemainingItems(), 0))
+                                    / (double) cpu.getTotalItems();
                     if (amount.length() > 9) {
                         amount = ReadableNumberConverter.INSTANCE.toWideReadableForm(craftingStack.getStackSize());
                     }
@@ -342,6 +350,11 @@ public class GuiCraftingCPUTable {
             EnumChatFormatting green = EnumChatFormatting.GREEN;
             EnumChatFormatting reset = EnumChatFormatting.RESET;
             EnumChatFormatting gold = EnumChatFormatting.GOLD;
+
+            if (hoveredCpu.isPlan()) {
+                parent.drawTooltip(mouseX - offsetX, mouseY - offsetY, planTooltip(hoveredCpu));
+                return;
+            }
 
             StringBuilder tooltip = new StringBuilder();
             String name = hoveredCpu.getName();
@@ -438,6 +451,12 @@ public class GuiCraftingCPUTable {
                 tooltip.append(hoveredCpu.formatCoprocessors());
                 tooltip.append('\n');
             }
+            if (hoveredCpu.isBusy()) {
+                appendLine(tooltip, GuiText.DispatchRate, opsPerSecond(hoveredCpu.getDispatchRate()));
+                if (hoveredCpu.getDispatchDemand() > hoveredCpu.getDispatchRate()) {
+                    appendLine(tooltip, GuiText.DispatchDemand, opsPerSecond(hoveredCpu.getDispatchDemand()));
+                }
+            }
 
             // Crafting Allow Mode part
             tooltip.append(green);
@@ -473,6 +492,48 @@ public class GuiCraftingCPUTable {
                 parent.drawTooltip(mouseX - offsetX, mouseY - offsetY, tooltip.toString());
             }
         }
+    }
+
+    private static String planLabel(CraftingCPUStatus plan) {
+        return plan.getKind() == CraftingCPUStatus.KIND_WAITING_FOR_CPU ? GuiText.WaitingForCpuEntry.getLocal()
+                : GuiText.PlanningEntry.getLocal();
+    }
+
+    private static String planTooltip(CraftingCPUStatus plan) {
+        final StringBuilder tooltip = new StringBuilder();
+        tooltip.append(planLabel(plan)).append('\n');
+        final IAEStack<?> crafting = plan.getCrafting();
+        if (crafting != null) {
+            appendLine(
+                    tooltip,
+                    GuiText.CraftName,
+                    NumberFormat.getInstance().format(crafting.getStackSize()) + " " + crafting.getDisplayName());
+        }
+        if (plan.getKind() == CraftingCPUStatus.KIND_PLANNING) {
+            appendLine(tooltip, GuiText.PlanningSteps, NumberFormat.getInstance().format(plan.getPlanningSteps()));
+            appendLine(
+                    tooltip,
+                    GuiText.PlanningRate,
+                    GuiText.StepsPerSecond.getLocal(NumberFormat.getInstance().format(plan.getPlanningRate())));
+            final String status = plan.getPlanningStatus();
+            if (!status.isEmpty()) {
+                tooltip.append(status).append(EnumChatFormatting.RESET).append('\n');
+            }
+        }
+        appendLine(
+                tooltip,
+                GuiText.CPUSourcePlayer,
+                plan.getSourcePlayer() != null ? plan.getSourcePlayer() : GuiText.CPUSourceMachineRequested.getLocal());
+        return tooltip.toString();
+    }
+
+    private static String opsPerSecond(long ops) {
+        return GuiText.OpsPerSecond.getLocal(NumberFormat.getInstance().format(ops));
+    }
+
+    private static void appendLine(StringBuilder tooltip, GuiText label, String value) {
+        tooltip.append(EnumChatFormatting.GREEN).append(label.getLocal()).append(EnumChatFormatting.RESET).append(": ")
+                .append(value).append('\n');
     }
 
     public void drawBG(int offsetX, int offsetY) {
