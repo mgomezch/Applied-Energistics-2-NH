@@ -20,6 +20,7 @@ import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.entity.player.InventoryPlayer;
 import net.minecraft.inventory.ICrafting;
 import net.minecraft.util.ChatComponentText;
+import net.minecraft.util.IChatComponent;
 import net.minecraft.world.World;
 
 import org.jspecify.annotations.NonNull;
@@ -101,6 +102,11 @@ public class ContainerCraftConfirm extends ContainerSubGui implements ICraftingC
     @GuiSync(11)
     public String errorMessage = "";
 
+    /// The [appeng.api.networking.crafting.compute.ICraftingComputePolicy]'s status line while the plan is being
+    /// calculated, as chat component JSON, or empty.
+    @GuiSync(12)
+    public String planningStatus = "";
+
     public ContainerCraftConfirm(final InventoryPlayer ip, final ITerminalHost te) {
         super(ip, te);
         this.host = te;
@@ -145,6 +151,7 @@ public class ContainerCraftConfirm extends ContainerSubGui implements ICraftingC
         }
 
         this.setNoCPU(this.cpuTable.getCPUs().isEmpty());
+        this.updatePlanningStatus();
 
         IGrid grid = getGrid();
         if (grid != null) this.isAllowedToRunPatternOptimization = !getGrid()
@@ -483,6 +490,29 @@ public class ContainerCraftConfirm extends ContainerSubGui implements ICraftingC
 
     public String getErrorMessage() {
         return errorMessage;
+    }
+
+    private void updatePlanningStatus() {
+        IChatComponent status = null;
+        // The job's Future type does not admit CraftingJobV2 directly.
+        final Object job = this.getJob();
+        if (job instanceof CraftingJobV2<?>planning && !planning.isDone()) {
+            status = planning.getPlanningStatus();
+        }
+        this.planningStatus = status != null ? IChatComponent.Serializer.func_150696_a(status) : "";
+    }
+
+    /// The planning status line, formatted for display, or empty.
+    public String getPlanningStatus() {
+        if (this.planningStatus.isEmpty()) {
+            return "";
+        }
+        try {
+            return IChatComponent.Serializer.func_150699_a(this.planningStatus).getFormattedText();
+        } catch (RuntimeException e) {
+            AELog.debug(e);
+            return "";
+        }
     }
 
     public void setErrorMessage(final String errorMessage) {

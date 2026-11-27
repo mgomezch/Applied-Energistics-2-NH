@@ -476,7 +476,8 @@ public class GuiCraftConfirm extends GuiSub implements ICraftingCPUTableHolder, 
         } else if (BytesUsed > 0) {
             bannerText = byteUsed;
         } else {
-            bannerText = GuiText.CalculatingWait.getLocal();
+            final String planningStatus = this.ccc.getPlanningStatus();
+            bannerText = planningStatus.isEmpty() ? GuiText.CalculatingWait.getLocal() : planningStatus;
         }
         this.fontRendererObj.drawString(
                 GuiText.CraftingPlan.getLocal() + " - " + bannerText,
