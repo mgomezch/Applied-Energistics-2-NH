@@ -26,4 +26,9 @@ public interface ICraftingPlanningJob {
 
     /// The planning steps taken so far, metered or not.
     long getPlanningStepsTaken();
+
+    /// The planning steps taken over about the last second, as steps per second. 0 for a plan calculated at once.
+    default long getPlanningRate() {
+        return 0;
+    }
 }
